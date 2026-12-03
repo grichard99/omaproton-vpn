@@ -310,14 +310,14 @@ Item {
     return ["flock", "-w", String(cliLockWaitSec), "-E", String(cliLockBusy), cliLockPath,
             "timeout", "-k", "5", String(probeTimeoutSec), "protonvpn"].concat(args)
   }
-  // Connect, disconnect and sign-out: two minutes to get the lock, then three
+  // Connect, disconnect and sign-out: three minutes to get the lock, then four
   // to run. A real connect takes up to about a minute.
   //
   // -F makes flock become `timeout` instead of starting it as a child, so the
   // watchdog's signal reaches the process that can end the CLI. The lock is
   // still held until the CLI itself is gone.
-  readonly property int actionLockWaitSec: 120
-  readonly property int actionTimeoutSec: 180
+  readonly property int actionLockWaitSec: 180
+  readonly property int actionTimeoutSec: 240
   function actionCommand(args) {
     return ["flock", "-F", "-w", String(actionLockWaitSec), "-E", String(cliLockBusy), cliLockPath,
             "timeout", "-k", "5", String(actionTimeoutSec), "protonvpn"].concat(args)
