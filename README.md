@@ -378,8 +378,8 @@ switch on. If the connect fails, the switch drops back and the reason is shown
 under the header for a few seconds.
 
 The bar icon turns solid when the tunnel is up, not when you click. Connect,
-disconnect and sign-out each have a limit: up to two minutes waiting for
-another Proton command to finish, then three minutes to run. Past that the
+disconnect and sign-out each have a limit: up to three minutes waiting
+for another Proton command to finish, then four minutes to run. Past that the
 command is stopped, the panel says it timed out, and the real state is read
 again.
 
