@@ -240,6 +240,9 @@ Item {
   property string _configValue: ""
 
   readonly property bool connected: _desired === -1 ? (linkActive || statusConnected) : (_desired === 1)
+  // What has been observed, never what was asked for. The icons use this, so
+  // they are not solid before there is a tunnel, or dim while one is still up.
+  readonly property bool tunnelUp: linkActive || statusConnected
   readonly property bool busy: actionProcess.running || connectProcess.running
 
   // Every `protonvpn` call is a fresh Python process that loads, and may
@@ -280,7 +283,7 @@ Item {
   // Thirty seconds, not a couple, because `countries list` can be fetching
   // Proton's 24MB server list, and cutting that short costs more than a
   // slow answer. -k 5 follows up with SIGKILL if the CLI ignores SIGTERM.
-  // Connect and disconnect are left alone: they legitimately take a minute.
+  // Connect, disconnect and sign-out get longer limits of their own, below.
   readonly property int probeTimeoutSec: 30
 
   // The probe slot above only orders calls inside one Service, and there is
@@ -307,16 +310,33 @@ Item {
     return ["flock", "-w", String(cliLockWaitSec), "-E", String(cliLockBusy), cliLockPath,
             "timeout", "-k", "5", String(probeTimeoutSec), "protonvpn"].concat(args)
   }
-  // Something the person asked for waits for the lock however long it takes.
+  // Connect, disconnect and sign-out: three minutes to get the lock, then four
+  // to run. A real connect takes up to about a minute.
+  //
+  // -F makes flock become `timeout` instead of starting it as a child, so the
+  // watchdog's signal reaches the process that can end the CLI. The lock is
+  // still held until the CLI itself is gone.
+  readonly property int actionLockWaitSec: 180
+  readonly property int actionTimeoutSec: 240
   function actionCommand(args) {
-    return ["flock", cliLockPath, "protonvpn"].concat(args)
+    return ["flock", "-F", "-w", String(actionLockWaitSec), "-E", String(cliLockBusy), cliLockPath,
+            "timeout", "-k", "5", String(actionTimeoutSec), "protonvpn"].concat(args)
   }
   // An Always On reconnect doesn't wait at all. Every monitor's widget sees
   // the same drop on the same poll; whichever gets the lock reconnects, and
   // the others find the tunnel back up on their next look instead of
   // queueing a second connect behind the first.
   function autoConnectCommand(args) {
-    return ["flock", "-n", "-E", String(cliLockBusy), cliLockPath, "protonvpn"].concat(args)
+    return ["flock", "-F", "-n", "-E", String(cliLockBusy), cliLockPath,
+            "timeout", "-k", "5", String(actionTimeoutSec), "protonvpn"].concat(args)
+  }
+  // What to say when an action was cut short, or "" when it wasn't. Nothing is
+  // claimed about the tunnel: the fresh poll that follows shows what it is.
+  // With flock -F a force-killed `timeout` arrives as signal 9, not as 137.
+  function actionLimitText(exitCode, exitStatus, what) {
+    if (_watchdogFired || probeStalled(exitCode) || (exitStatus !== 0 && exitCode === 9)) return what + " timed out"
+    if (lockBusy(exitCode)) return "Proton VPN is busy, try again in a moment"
+    return ""
   }
   // 124 is `timeout` giving up after SIGTERM, 137 after the SIGKILL.
   function probeStalled(exitCode) { return exitCode === 124 || exitCode === 137 }
@@ -412,7 +432,7 @@ Item {
   function watchLink() {
     if (watchProcess.running) return
     _watchStartedMs = Date.now()
-    watchProcess.command = ["nmcli", "-t", "-f", "NAME,TYPE,DEVICE,STATE", "connection", "show", "--active"]
+    watchProcess.command = ["timeout", "-k", "2", "10", "nmcli", "-t", "-f", "NAME,TYPE,DEVICE,STATE", "connection", "show", "--active"]
     watchProcess.running = true
   }
 
@@ -1031,6 +1051,7 @@ Item {
     _expectDown = true
     trafficReset()
     pendingLabel = "Disconnecting…"
+    _actionName = "Disconnect"
     actionStatus = ""
     lastError = ""
     actionProcess.command = actionCommand(["disconnect"])
@@ -1060,10 +1081,15 @@ Item {
 
   function signOut() {
     if (!installed || busy) return
+    // Signing out between the steps of a kill switch change ends the change:
+    // there is no session left to set it in or reconnect with.
+    _ksCycle = false
+    _ksReturn = null
     _desired = 0
     _expectDown = true
     trafficReset()
     pendingLabel = "Signing out…"
+    _actionName = "Sign-out"
     actionProcess.command = actionCommand(["signout"])
     actionProcess.running = true
   }
@@ -1943,13 +1969,55 @@ Item {
     }
   }
 
+  // The watchdog behind the limits in actionCommand(). It only fires if those
+  // didn't end the process: it drops the optimistic state first, so nothing
+  // waits on the exit, then sends SIGTERM, and SIGKILL ten seconds later.
+  property bool _watchdogFired: false
+  property string _actionName: ""
+  property int watchdogMs: (actionLockWaitSec + actionTimeoutSec + 15) * 1000
+  Connections {
+    target: root
+    function onBusyChanged() {
+      watchdogKill.stop()
+      if (root.busy) { root._watchdogFired = false; actionWatchdog.restart() }
+      else actionWatchdog.stop()
+    }
+  }
+  Timer {
+    id: actionWatchdog
+    interval: root.watchdogMs
+    onTriggered: {
+      var connecting = connectProcess.running
+      root._watchdogFired = true
+      root._desired = -1
+      root._expectDown = false
+      root._target = null
+      root.pendingLabel = ""
+      if (connecting) root.activeProfile = ""
+      root.lastError = (connecting ? "Connect" : root._actionName) + " timed out"
+      root.actionStatus = root.lastError
+      if (connecting) connectProcess.signal(15)
+      else actionProcess.signal(15)
+      watchdogKill.restart()
+      root.watchLink()
+    }
+  }
+  Timer {
+    id: watchdogKill
+    interval: 10000
+    onTriggered: {
+      if (connectProcess.running) connectProcess.signal(9)
+      if (actionProcess.running) actionProcess.signal(9)
+    }
+  }
+
   Process {
     id: connectProcess
     running: false
     command: []
     stdout: StdioCollector { id: connectStdout; waitForEnd: true }
     stderr: StdioCollector { id: connectStderr; waitForEnd: true }
-    onExited: function(exitCode) {
+    onExited: function(exitCode, exitStatus) {
       root._actionEndedMs = Date.now()
       var out = String(connectStdout.text || "")
       var err = String(connectStderr.text || "")
@@ -1961,7 +2029,7 @@ Item {
       // An Always On reconnect that found the CLI taken, most likely by the
       // same reconnect from another monitor. Not a failure: nothing is
       // marked, nothing is said, and the next link poll looks again.
-      if (wasAuto && root.lockBusy(exitCode)) {
+      if (wasAuto && root.lockBusy(exitCode) && !root._watchdogFired) {
         root._desired = -1
         root.actionStatus = ""
         return
@@ -1972,14 +2040,14 @@ Item {
       // "Connected to ..." line counts; without it nothing is announced,
       // nothing is recorded, and the override is dropped so the panel shows
       // what the link actually is.
-      var ok = exitCode === 0 && Model.connectedLine(out) !== ""
+      var ok = exitCode === 0 && exitStatus === 0 && !root._watchdogFired && Model.connectedLine(out) !== ""
       root._autoNextMs = wasAuto && !ok ? Date.now() + root.autoRetryMs : 0
       if (ok) root._autoPinFailed = false
       else if (wasAuto) root._autoPinFailed = true
       if (!ok) {
         root._desired = -1
         root.activeProfile = ""
-        var text = err || out || "Connect failed"
+        var text = root.actionLimitText(exitCode, exitStatus, "Connect") || err || out || "Connect failed"
         if (!Model.isPlanError(text)) root.lastError = Model.elide(text)
         else if (root.freePlan) root.lastError = "Needs Proton VPN Plus. Fastest picks a Free server for you."
         else root.lastError = "Requires a Proton VPN Plus plan"
@@ -2030,15 +2098,17 @@ Item {
     command: []
     stdout: StdioCollector { id: actionStdout; waitForEnd: true }
     stderr: StdioCollector { id: actionStderr; waitForEnd: true }
-    onExited: function(exitCode) {
+    onExited: function(exitCode, exitStatus) {
       root._actionEndedMs = Date.now()
       var out = String(actionStdout.text || "")
       var err = String(actionStderr.text || "")
       root.pendingLabel = ""
-      if (exitCode !== 0) {
+      // An action the watchdog ended failed, whatever code it left with.
+      var failed = exitCode !== 0 || exitStatus !== 0 || root._watchdogFired
+      if (failed) {
         root._desired = -1
         root._expectDown = false
-        root.lastError = Model.elide(err || out || "Command failed")
+        root.lastError = Model.elide(root.actionLimitText(exitCode, exitStatus, root._actionName) || err || out || "Command failed")
         root.actionStatus = root.lastError
         actionStatusTimer.restart()
       } else {
@@ -2050,7 +2120,7 @@ Item {
       // means the tunnel is still up, so there is nothing to try and the row
       // goes back to what the CLI last reported.
       if (root._ksCycle) {
-        if (exitCode !== 0) {
+        if (failed) {
           root._ksCycle = false
           root._ksReturn = null
           root.configPending = ""
@@ -2060,6 +2130,7 @@ Item {
         }
       }
 
+      root.watchLink()
       root.refreshAccount()
       delayedRefresh.restart()
     }

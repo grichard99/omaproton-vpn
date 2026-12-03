@@ -143,8 +143,7 @@ the icon it uses in notifications); delete it if you like.
 ### The bar icon
 
 The Proton mark sits in your bar in the theme's foreground colour. Solid means
-protected; dimmed means not. (For the few seconds a connect takes, it turns
-solid a moment early.)
+protected; dimmed means not. It turns solid once the tunnel is up.
 
 | Action | What it does |
 | --- | --- |
@@ -378,9 +377,11 @@ widget doesn't freeze: it shows "Connecting to …" and optimistically flips the
 switch on. If the connect fails, the switch drops back and the reason is shown
 under the header for a few seconds.
 
-The bar icon turns solid at the same moment, a few seconds before the tunnel
-is up. The attempt runs for as long as `protonvpn connect` does; the panel
-shows "Connecting to …" until it returns.
+The bar icon turns solid when the tunnel is up, not when you click. Connect,
+disconnect and sign-out each have a limit: up to three minutes waiting
+for another Proton command to finish, then four minutes to run. Past that the
+command is stopped, the panel says it timed out, and the real state is read
+again.
 
 ### Keyboard
 
@@ -822,11 +823,6 @@ A privacy tool should tell you where its edges are, so here are this one's.
 They are small, and none of them involves your password, your account or
 what you browse.
 
-- **The bar icon is solid a moment early.** It flips when a connect starts,
-  a few seconds before the tunnel is up. The panel says "Connecting to …"
-  for exactly that long.
-- **A connect runs as long as the CLI does.** The panel shows "Connecting
-  to …" until `protonvpn connect` returns; it doesn't cut it short.
 - **Always On retries quietly.** You get the "VPN Disconnected" notification
   when a tunnel drops. If a reconnect then fails, it tries again without
   another one; open the panel to see why.
