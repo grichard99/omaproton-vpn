@@ -96,8 +96,8 @@ Panel {
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
-  readonly property color iconColor: vpn.connected ? foreground : dim
-  readonly property color barIconColor: vpn.connected ? barForeground : Qt.darker(barForeground, 1.55)
+  readonly property color iconColor: vpn.tunnelUp ? foreground : dim
+  readonly property color barIconColor: vpn.tunnelUp ? barForeground : Qt.darker(barForeground, 1.55)
 
   // ── Theme palette ───────────────────────────────────────────────────────
   // The shell's Color only carries accent, foreground, background, urgent and
@@ -971,7 +971,7 @@ Panel {
           // size, trimmed to sit level with them.
           iconSize: Style.space(11)
           color: root.barIconColor
-          opacity: vpn.connected ? 1.0 : 0.6
+          opacity: vpn.tunnelUp ? 1.0 : 0.6
         }
       }
     }
@@ -1138,7 +1138,7 @@ Panel {
               meta: root.heroMeta
               foreground: root.foreground
               fontFamily: root.fontFamily
-              iconOpacity: vpn.connected ? 1.0 : 0.5
+              iconOpacity: vpn.tunnelUp ? 1.0 : 0.5
               iconComponent: Component {
                 ProtonIcon {
                   iconSize: Style.font.display
