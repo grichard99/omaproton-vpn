@@ -826,9 +826,11 @@ what you browse.
 - **Always On retries quietly.** You get the "VPN Disconnected" notification
   when a tunnel drops. If a reconnect then fails, it tries again without
   another one; open the panel to see why.
-- **The icon shows the last state it read.** State comes from polling
-  `nmcli` every few seconds. If a poll fails, the last answer stays on
-  screen until the next one succeeds.
+- **The icon can lag a failed poll by a few seconds.** State comes from
+  polling `nmcli` every few seconds. If one or two polls in a row fail, the
+  last answer stays on screen. After the third, the panel stops relying on
+  it and asks the Proton CLI instead, and if that can't answer either it
+  says "Status unknown" rather than "Protected".
 - **The port forwarding renewal follows the tunnel's route.** It is addressed
   to Proton's gateway inside the tunnel, carries no account data and is only
   sent while the tunnel is up, but unlike the Exit IP lookup it isn't pinned
@@ -845,7 +847,9 @@ what you browse.
 start-up, which is far too slow to poll for a bar icon. The tunnel also appears
 as an active NetworkManager connection named `ProtonVPN <server>` on device
 `proton0`, which `nmcli` reports in around ten milliseconds. The widget polls
-`nmcli` for the icon and only shells out to the CLI for the detail rows. Every
+`nmcli` for the icon and only shells out to the CLI for the detail rows. While
+`nmcli` answers, it alone decides whether you're protected: the CLI's own
+record can say Connected for a few seconds after a tunnel drops. Every
 CLI run is a fresh Python process that opens a new connection to your keyring,
 so the widget keeps them rare: none on a timer while the panel is closed. Proton's
 IPv6 leak guard (`pvpn-killswitch-ipv6`, on a dummy device) stays active
