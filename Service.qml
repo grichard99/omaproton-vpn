@@ -60,15 +60,16 @@ Item {
   // what is true now.
   property int _watchFailures: 0
   readonly property bool linkKnown: _watchFailures < 3
-  // When nmcli last reported the tunnel going up or down. A `protonvpn
-  // status` run that started before then answers for an older moment.
-  property real _linkChangedMs: 0
+  // Counts every time nmcli reports the tunnel going up or down (or stops
+  // answering). A `protonvpn status` run started under an older count
+  // answers for an older moment.
+  property int _linkGen: 0
 
   // `protonvpn status`-derived, slow
   property bool statusConnected: false
   // False until a status run succeeds, and again after one fails.
   property bool statusKnown: false
-  property real _statusStartedMs: 0
+  property int _statusGen: 0
   property bool statusConnecting: false
   property string statusText: "Checking…"
   property string serverName: ""
@@ -461,7 +462,7 @@ Item {
     if (!installed) return
     if (cliBusy) { _wantStatus = true; return }
     _probeRunning = true
-    _statusStartedMs = Date.now()
+    _statusGen = _linkGen
     statusProcess.command = probeCommand(["status"])
     statusProcess.running = true
   }
@@ -1713,11 +1714,20 @@ Item {
         root._watchFailures++
         // Three misses in a row: stop showing the last answer as current.
         // The tunnel state now comes from the CLI alone, asked once here.
+        // Its last answer is dropped too: it may be older than the last drop
+        // nmcli saw, so until a fresh run answers the panel says unknown.
         if (root._watchFailures === 3) {
           root.linkActive = false
           root.linkServer = ""
           root.linkDevice = ""
-          root._linkChangedMs = Date.now()
+          root.statusConnected = false
+          root.statusConnecting = false
+          root.statusKnown = false
+          root._linkGen++
+          root.refreshStatus()
+        } else if (root._watchFailures > 3 && root._watchFailures % 3 === 0) {
+          // Still no nmcli, so the CLI is the only source: ask it again
+          // every third poll rather than let its last answer go stale.
           root.refreshStatus()
         }
         return
@@ -1726,7 +1736,7 @@ Item {
       root._watchFailures = 0
       var link = Model.parseActiveVpn(String(watchStdout.text || ""))
       var was = root.linkActive
-      if (link.active !== was || recovered) root._linkChangedMs = Date.now()
+      if (link.active !== was || recovered) root._linkGen++
       root.linkActive = link.active
       root.linkServer = link.server
       root.linkDevice = link.device
@@ -1791,7 +1801,7 @@ Item {
       // Started before nmcli last saw the tunnel go up or down, so it
       // describes the tunnel as it was. Applying it could put a dropped
       // tunnel back on the badge and hold off Always On. Ask again instead.
-      if (root._statusStartedMs <= root._linkChangedMs) {
+      if (root._statusGen !== root._linkGen) {
         root._wantStatus = true
         return
       }
