@@ -826,9 +826,11 @@ what you browse.
 - **Always On retries quietly.** You get the "VPN Disconnected" notification
   when a tunnel drops. If a reconnect then fails, it tries again without
   another one; open the panel to see why.
-- **The icon shows the last state it read.** State comes from polling
-  `nmcli` every few seconds. If a poll fails, the last answer stays on
-  screen until the next one succeeds.
+- **The icon can lag a failed poll by a few seconds.** State comes from
+  polling `nmcli` every few seconds. If one or two polls in a row fail, the
+  last answer stays on screen. After the third, the panel stops relying on
+  it and asks the Proton CLI instead, and if that can't answer either it
+  says "Status unknown" rather than "Protected".
 - **The port forwarding renewal follows the tunnel's route.** It is addressed
   to Proton's gateway inside the tunnel, carries no account data and is only
   sent while the tunnel is up, but unlike the Exit IP lookup it isn't pinned
