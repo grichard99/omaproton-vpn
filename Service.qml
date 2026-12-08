@@ -55,8 +55,20 @@ Item {
   property bool linkActive: false
   property string linkServer: ""
 
+  // False after three nmcli polls in a row have failed. Until one succeeds
+  // linkActive is not used, so the last thing nmcli said cannot stand in for
+  // what is true now.
+  property int _watchFailures: 0
+  readonly property bool linkKnown: _watchFailures < 3
+  // When nmcli last reported the tunnel going up or down. A `protonvpn
+  // status` run that started before then answers for an older moment.
+  property real _linkChangedMs: 0
+
   // `protonvpn status`-derived, slow
   property bool statusConnected: false
+  // False until a status run succeeds, and again after one fails.
+  property bool statusKnown: false
+  property real _statusStartedMs: 0
   property bool statusConnecting: false
   property string statusText: "Checking…"
   property string serverName: ""
@@ -377,6 +389,9 @@ Item {
     if (busy && pendingLabel !== "") return pendingLabel
     if (connected) return "Protected"
     if (statusConnecting) return "Connecting…"
+    // Neither nmcli nor the CLI has answered, so nothing here can say whether
+    // there is a tunnel.
+    if (!linkKnown && !statusKnown) return "Status unknown"
     if (!accountProbed) return "Checking…"
     if (!signedIn) return "Signed out"
     return "Not protected"
@@ -440,6 +455,7 @@ Item {
     if (!installed) return
     if (cliBusy) { _wantStatus = true; return }
     _probeRunning = true
+    _statusStartedMs = Date.now()
     statusProcess.command = probeCommand(["status"])
     statusProcess.running = true
   }
@@ -1170,6 +1186,7 @@ Item {
   function applyStatus(raw) {
     var parsed = Model.parseStatus(raw)
     statusConnected = parsed.connected
+    statusKnown = true
     statusConnecting = parsed.connecting
     statusText = parsed.statusText
     serverName = parsed.serverName
@@ -1362,6 +1379,9 @@ Item {
     // by hand in the first place.
     if (_ksCycle) return
     if (connected || linkActive || busy) return
+    // With nmcli not answering there is no way to tell a dropped tunnel from
+    // a live one, and reconnecting over a live one would tear it down.
+    if (!linkKnown) return
     if (_autoNextMs > 0 && Date.now() < _autoNextMs) return
     var t = recents.length > 0 && Array.isArray(recents[0].args) ? recents[0] : null
     if (t && !_autoPinFailed && !freePlan) connectTo(t.args, "Reconnecting to " + t.title + "…", t, true)
@@ -1683,9 +1703,24 @@ Item {
     command: []
     stdout: StdioCollector { id: watchStdout; waitForEnd: true }
     onExited: function(exitCode) {
-      if (exitCode !== 0) return
+      if (exitCode !== 0) {
+        root._watchFailures++
+        // Three misses in a row: stop showing the last answer as current.
+        // The tunnel state now comes from the CLI alone, asked once here.
+        if (root._watchFailures === 3) {
+          root.linkActive = false
+          root.linkServer = ""
+          root.linkDevice = ""
+          root._linkChangedMs = Date.now()
+          root.refreshStatus()
+        }
+        return
+      }
+      var recovered = !root.linkKnown
+      root._watchFailures = 0
       var link = Model.parseActiveVpn(String(watchStdout.text || ""))
       var was = root.linkActive
+      if (link.active !== was || recovered) root._linkChangedMs = Date.now()
       root.linkActive = link.active
       root.linkServer = link.server
       root.linkDevice = link.device
@@ -1717,7 +1752,7 @@ Item {
       root.autoReconcile()
       // The tunnel came up or went away behind our back (CLI in a terminal,
       // a drop, a reconnect), pull the detail rows back in sync.
-      if (was !== link.active) root.refreshStatus()
+      if (was !== link.active || recovered) root.refreshStatus()
       // A tunnel we didn't think we were signed in for means the account
       // state is wrong, not the link. Re-probe rather than trusting it.
       // Not while a retry is already scheduled, or a CLI that can't answer
@@ -1747,6 +1782,13 @@ Item {
       if (root.lockBusy(exitCode)) root._wantStatus = true
       Qt.callLater(root.drainProbes)
       if (root.lockBusy(exitCode)) return
+      // Started before nmcli last saw the tunnel go up or down, so it
+      // describes the tunnel as it was. Applying it could put a dropped
+      // tunnel back on the badge and hold off Always On. Ask again instead.
+      if (root._statusStartedMs <= root._linkChangedMs) {
+        root._wantStatus = true
+        return
+      }
       var out = String(statusStdout.text || "")
       // A stall after the whole answer was printed is the same exit-path
       // failure as the crash, just slower, and `timeout` ended it for us.
@@ -1757,6 +1799,11 @@ Item {
         root.applyStatus(out)
         root.lastError = ""
       } else {
+        // No answer is not "still connected". Drop the old one, so the badge
+        // follows nmcli alone, or reads unknown if nmcli is not answering.
+        root.statusConnected = false
+        root.statusConnecting = false
+        root.statusKnown = false
         root.lastError = Model.elide(String(statusStderr.text || "") || "protonvpn status failed")
       }
     }
