@@ -251,10 +251,16 @@ Item {
   property string _configKey: ""
   property string _configValue: ""
 
-  readonly property bool connected: _desired === -1 ? (linkActive || statusConnected) : (_desired === 1)
+  // Whether there is a tunnel right now. NetworkManager is asked every few
+  // seconds and sees a drop at once, so while it answers it decides alone.
+  // The CLI's own record lags: for a few seconds after a drop `protonvpn
+  // status` still says Connected, and letting that through put Protected
+  // back on screen over no tunnel. The CLI only decides when nmcli can't.
+  readonly property bool observedUp: linkKnown ? linkActive : statusConnected
+  readonly property bool connected: _desired === -1 ? observedUp : (_desired === 1)
   // What has been observed, never what was asked for. The icons use this, so
   // they are not solid before there is a tunnel, or dim while one is still up.
-  readonly property bool tunnelUp: linkActive || statusConnected
+  readonly property bool tunnelUp: observedUp
   readonly property bool busy: actionProcess.running || connectProcess.running
 
   // Every `protonvpn` call is a fresh Python process that loads, and may
@@ -1216,7 +1222,7 @@ Item {
   // flashes "Not protected" over a connect that is succeeding.
   function reconcile() {
     if (_desired === -1) return
-    var real = linkActive || statusConnected
+    var real = observedUp
     if (real === (_desired === 1)) {
       _desired = -1
       pendingLabel = ""
