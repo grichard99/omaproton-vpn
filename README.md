@@ -847,7 +847,9 @@ what you browse.
 start-up, which is far too slow to poll for a bar icon. The tunnel also appears
 as an active NetworkManager connection named `ProtonVPN <server>` on device
 `proton0`, which `nmcli` reports in around ten milliseconds. The widget polls
-`nmcli` for the icon and only shells out to the CLI for the detail rows. Every
+`nmcli` for the icon and only shells out to the CLI for the detail rows. While
+`nmcli` answers, it alone decides whether you're protected: the CLI's own
+record can say Connected for a few seconds after a tunnel drops. Every
 CLI run is a fresh Python process that opens a new connection to your keyring,
 so the widget keeps them rare: none on a timer while the panel is closed. Proton's
 IPv6 leak guard (`pvpn-killswitch-ipv6`, on a dummy device) stays active
