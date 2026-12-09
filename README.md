@@ -910,11 +910,11 @@ OmaProton VPN and OmaLumo are a set: Proton's privacy apps, built into Omarchy's
   </tr>
   <tr>
     <td valign="top">
-      **[OmaProton VPN](https://github.com/grichard99/omaproton-vpn)** (you are here)<br>
+      <a href="https://github.com/grichard99/omaproton-vpn"><strong>OmaProton VPN</strong></a> (you are here)<br>
       Proton VPN in your bar: a live world map, one click to connect, Kill Switch and NetShield, no terminal.
     </td>
     <td valign="top">
-      **[OmaLumo](https://github.com/grichard99/omalumo)**<br>
+      <a href="https://github.com/grichard99/omalumo"><strong>OmaLumo</strong></a><br>
       Proton's private Lumo AI, one keystroke away: Super + Shift + L slides it in and out.
     </td>
   </tr>
